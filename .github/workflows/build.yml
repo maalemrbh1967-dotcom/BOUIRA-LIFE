@@ -44,8 +44,47 @@ jobs:
           "$SDK" --install \
             "platforms;android-35" \
             "build-tools;35.0.0" \
-            "ndk;29.0.14206865" \
             "cmake;3.31.6"
+
+      - name: Install Required NDK 28.2
+        shell: bash
+        run: |
+          set -e
+
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -f "$SDK" ]; then
+            SDK=$(find "$ANDROID_HOME/cmdline-tools" \
+              -name sdkmanager -type f | sort -V | tail -1)
+          fi
+
+          NDK="$ANDROID_HOME/ndk/28.2.13676358"
+
+          for attempt in 1 2 3; do
+            echo "NDK installation attempt $attempt"
+
+            rm -rf "$NDK"
+            rm -rf "$HOME/.android/cache"
+
+            if "$SDK" --install "ndk;28.2.13676358"; then
+              if [ -f "$NDK/source.properties" ]; then
+                echo "NDK 28.2 installed successfully"
+                break
+              fi
+            fi
+
+            if [ "$attempt" -eq 3 ]; then
+              echo "NDK installation failed after 3 attempts"
+              exit 1
+            fi
+
+            sleep 10
+          done
+
+          test -f "$NDK/source.properties"
+
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK" >> "$GITHUB_ENV"
 
       - name: Install Gradle 9.5.0
         uses: gradle/actions/setup-gradle@v4
@@ -61,7 +100,6 @@ jobs:
             https://github.com/virtuandroid/VirtuAndroid.git engine
 
           cd engine
-
           git submodule update --init --recursive
 
       - name: Configure ARM32
@@ -81,7 +119,11 @@ jobs:
           }
           EOF
 
-      - name: Build Android Engine
+      - name: Verify NDK
+        run: |
+          cat "$ANDROID_NDK_HOME/source.properties"
+
+      - name: Build Engine
         working-directory: engine
         shell: bash
         run: |
@@ -95,7 +137,7 @@ jobs:
             -I arm32.init.gradle \
             :app:assembleDebug
 
-      - name: Verify APK
+      - name: Find and Verify APK
         shell: bash
         run: |
           set -e
@@ -105,24 +147,23 @@ jobs:
             | head -1)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated"
+            echo "APK was not generated"
             exit 1
           fi
 
-          echo "Found APK: $APK"
-
           mkdir -p output
+
           cp "$APK" output/APP-CLONER-PRO-ARM32.apk
 
           unzip -l output/APP-CLONER-PRO-ARM32.apk \
             > apk-list.txt
 
           if ! grep -q "lib/armeabi-v7a/" apk-list.txt; then
-            echo "ERROR: ARM32 native libraries not found"
+            echo "ARM32 native libraries not found"
             exit 1
           fi
 
-          echo "ARM32 library check passed"
+          echo "APK verification passed"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
