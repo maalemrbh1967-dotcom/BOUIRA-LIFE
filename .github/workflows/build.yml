@@ -14,470 +14,64 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install Android SDK
         shell: bash
         run: |
-          set -e
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager was not found"
-            exit 1
-          fi
+          test -n "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses || true
-          "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          "$SDKMANAGER" --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
+      - name: Download virtualization engine
+        run: |
+          git clone --recurse-submodules \
+            https://github.com/virtuandroid/VirtuAndroid.git APP-CLONER-PRO
+          cd APP-CLONER-PRO
+          git submodule update --init --recursive
 
-      - name: Create Android project
+      - name: Check project structure
+        working-directory: APP-CLONER-PRO
         shell: bash
         run: |
           set -e
-
-          mkdir -p app/src/main/java/com/appclonerpro
-
-          cat > settings.gradle <<'EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-
-          rootProject.name = "APP-CLONER-PRO"
-          include(":app")
-          EOF
-
-          cat > build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application' version '8.7.3' apply false
-          }
-          EOF
-
-          cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          android.nonTransitiveRClass=true
-          EOF
-
-          cat > app/build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application'
-          }
-
-          android {
-              namespace 'com.appclonerpro'
-              compileSdk 35
-
-              defaultConfig {
-                  applicationId 'com.appclonerpro'
-                  minSdk 26
-                  targetSdk 28
-                  versionCode 1
-                  versionName '1.0'
-              }
-
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-          }
-          EOF
-
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-
-              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
-
-              <application
-                  android:allowBackup="false"
-                  android:label="APP CLONER PRO"
-                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:usesCleartextTraffic="false">
-
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-
-                  <service
-                      android:name=".FloatingLauncherService"
-                      android:exported="false" />
-
-              </application>
-          </manifest>
-          EOF
-
-          cat > app/src/main/java/com/appclonerpro/MainActivity.java <<'EOF'
-          package com.appclonerpro;
-
-          import android.app.Activity;
-          import android.content.Intent;
-          import android.net.Uri;
-          import android.os.Bundle;
-          import android.provider.Settings;
-          import android.widget.Button;
-          import android.widget.LinearLayout;
-          import android.widget.TextView;
-          import android.graphics.Color;
-          import android.view.Gravity;
-
-          public class MainActivity extends Activity {
-
-              private void startLauncher() {
-                  if (!Settings.canDrawOverlays(this)) {
-                      Intent intent = new Intent(
-                          Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                          Uri.parse("package:" + getPackageName())
-                      );
-                      startActivity(intent);
-                      return;
-                  }
-
-                  Intent service = new Intent(this, FloatingLauncherService.class);
-                  startService(service);
-              }
-
-              @Override
-              protected void onCreate(Bundle state) {
-                  super.onCreate(state);
-
-                  LinearLayout layout = new LinearLayout(this);
-                  layout.setOrientation(LinearLayout.VERTICAL);
-                  layout.setGravity(Gravity.CENTER);
-                  layout.setPadding(30, 30, 30, 30);
-                  layout.setBackgroundColor(Color.rgb(18, 20, 30));
-
-                  TextView title = new TextView(this);
-                  title.setText("APP CLONER PRO");
-                  title.setTextColor(Color.WHITE);
-                  title.setTextSize(27);
-                  title.setGravity(Gravity.CENTER);
-
-                  TextView description = new TextView(this);
-                  description.setText(
-                      "Floating application launcher\n\n" +
-                      "افتح تطبيقات هاتفك من نافذة عائمة."
-                  );
-                  description.setTextColor(Color.LTGRAY);
-                  description.setTextSize(16);
-                  description.setGravity(Gravity.CENTER);
-                  description.setPadding(10, 25, 10, 25);
-
-                  Button start = new Button(this);
-                  start.setText("تشغيل النافذة العائمة");
-                  start.setOnClickListener(v -> startLauncher());
-
-                  layout.addView(title);
-                  layout.addView(description);
-                  layout.addView(start);
-
-                  setContentView(layout);
-              }
-          }
-          EOF
-
-          cat > app/src/main/java/com/appclonerpro/FloatingLauncherService.java <<'EOF'
-          package com.appclonerpro;
-
-          import android.app.Service;
-          import android.content.Intent;
-          import android.graphics.Color;
-          import android.graphics.PixelFormat;
-          import android.graphics.Typeface;
-          import android.graphics.drawable.GradientDrawable;
-          import android.os.IBinder;
-          import android.provider.Settings;
-          import android.view.Gravity;
-          import android.view.MotionEvent;
-          import android.view.View;
-          import android.view.WindowManager;
-          import android.widget.LinearLayout;
-          import android.widget.ScrollView;
-          import android.widget.TextView;
-          import android.content.pm.ApplicationInfo;
-          import android.content.pm.PackageManager;
-          import java.util.List;
-
-          public class FloatingLauncherService extends Service {
-
-              private WindowManager windowManager;
-              private WindowManager.LayoutParams params;
-              private LinearLayout panel;
-
-              private int dp(float value) {
-                  return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
-              }
-
-              private GradientDrawable background(int color, int radius) {
-                  GradientDrawable drawable = new GradientDrawable();
-                  drawable.setColor(color);
-                  drawable.setCornerRadius(dp(radius));
-                  return drawable;
-              }
-
-              private TextView text(String value, int size, int color) {
-                  TextView view = new TextView(this);
-                  view.setText(value);
-                  view.setTextSize(size);
-                  view.setTextColor(color);
-                  view.setGravity(Gravity.CENTER_VERTICAL);
-                  return view;
-              }
-
-              private void addApp(LinearLayout list, ApplicationInfo info) {
-                  PackageManager pm = getPackageManager();
-                  String label = info.loadLabel(pm).toString();
-
-                  if (info.packageName.equals(getPackageName())) {
-                      return;
-                  }
-
-                  LinearLayout item = new LinearLayout(this);
-                  item.setOrientation(LinearLayout.HORIZONTAL);
-                  item.setGravity(Gravity.CENTER_VERTICAL);
-                  item.setPadding(dp(10), dp(8), dp(10), dp(8));
-                  item.setBackground(background(Color.rgb(43, 48, 65), 10));
-
-                  android.widget.ImageView icon = new android.widget.ImageView(this);
-                  try {
-                      icon.setImageDrawable(info.loadIcon(pm));
-                  } catch (Exception ignored) {
-                  }
-
-                  item.addView(icon, new LinearLayout.LayoutParams(dp(38), dp(38)));
-
-                  TextView name = text(label, 14, Color.WHITE);
-                  name.setTypeface(null, Typeface.BOLD);
-                  LinearLayout.LayoutParams nameParams =
-                      new LinearLayout.LayoutParams(0, dp(45), 1);
-                  nameParams.leftMargin = dp(12);
-                  item.addView(name, nameParams);
-
-                  item.setOnClickListener(v -> {
-                      Intent launch = pm.getLaunchIntentForPackage(info.packageName);
-                      if (launch != null) {
-                          launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                          startActivity(launch);
-                      }
-                  });
-
-                  LinearLayout.LayoutParams itemParams =
-                      new LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          dp(58)
-                      );
-                  itemParams.bottomMargin = dp(6);
-                  list.addView(item, itemParams);
-              }
-
-              private void buildPanel() {
-                  panel = new LinearLayout(this);
-                  panel.setOrientation(LinearLayout.VERTICAL);
-                  panel.setPadding(dp(10), dp(10), dp(10), dp(10));
-                  panel.setBackground(background(Color.rgb(25, 29, 43), 18));
-
-                  LinearLayout header = new LinearLayout(this);
-                  header.setGravity(Gravity.CENTER_VERTICAL);
-                  header.setPadding(dp(8), dp(5), dp(5), dp(5));
-                  header.setBackground(background(Color.rgb(75, 90, 180), 10));
-
-                  TextView title = text("APP CLONER PRO", 14, Color.WHITE);
-                  title.setTypeface(null, Typeface.BOLD);
-                  header.addView(title, new LinearLayout.LayoutParams(0, dp(42), 1));
-
-                  TextView close = text("✕", 20, Color.WHITE);
-                  close.setGravity(Gravity.CENTER);
-                  header.addView(close, new LinearLayout.LayoutParams(dp(42), dp(42)));
-
-                  close.setOnClickListener(v -> stopSelf());
-
-                  header.setOnTouchListener(new View.OnTouchListener() {
-                      int startX, startY;
-                      float touchX, touchY;
-
-                      @Override
-                      public boolean onTouch(View v, MotionEvent event) {
-                          if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                              startX = params.x;
-                              startY = params.y;
-                              touchX = event.getRawX();
-                              touchY = event.getRawY();
-                              return true;
-                          }
-
-                          if (event.getAction() == MotionEvent.ACTION_MOVE) {
-                              params.x = startX + (int)(event.getRawX() - touchX);
-                              params.y = startY + (int)(event.getRawY() - touchY);
-                              windowManager.updateViewLayout(panel, params);
-                              return true;
-                          }
-
-                          return true;
-                      }
-                  });
-
-                  TextView heading = text("التطبيقات المثبتة", 15, Color.WHITE);
-                  heading.setPadding(dp(5), dp(12), dp(5), dp(8));
-                  panel.addView(header);
-                  panel.addView(heading);
-
-                  ScrollView scroll = new ScrollView(this);
-                  LinearLayout list = new LinearLayout(this);
-                  list.setOrientation(LinearLayout.VERTICAL);
-
-                  try {
-                      List<ApplicationInfo> apps =
-                          getPackageManager().getInstalledApplications(
-                              PackageManager.GET_META_DATA
-                          );
-
-                      apps.sort((a, b) ->
-                          a.loadLabel(getPackageManager()).toString()
-                              .compareToIgnoreCase(
-                                  b.loadLabel(getPackageManager()).toString()
-                              )
-                      );
-
-                      for (ApplicationInfo info : apps) {
-                          addApp(list, info);
-                      }
-                  } catch (Exception ignored) {
-                  }
-
-                  scroll.addView(list);
-                  panel.addView(scroll, new LinearLayout.LayoutParams(
-                      LinearLayout.LayoutParams.MATCH_PARENT, 0, 1
-                  ));
-
-                  TextView resize = text("اسحب لتغيير حجم النافذة  ↘", 12, Color.WHITE);
-                  resize.setGravity(Gravity.CENTER);
-                  resize.setBackground(background(Color.rgb(55, 62, 85), 8));
-                  panel.addView(resize, new LinearLayout.LayoutParams(
-                      LinearLayout.LayoutParams.MATCH_PARENT, dp(38)
-                  ));
-
-                  resize.setOnTouchListener(new View.OnTouchListener() {
-                      int startW, startH;
-                      float touchX, touchY;
-
-                      @Override
-                      public boolean onTouch(View v, MotionEvent event) {
-                          if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                              startW = params.width;
-                              startH = params.height;
-                              touchX = event.getRawX();
-                              touchY = event.getRawY();
-                              return true;
-                          }
-
-                          if (event.getAction() == MotionEvent.ACTION_MOVE) {
-                              int maxW = getResources().getDisplayMetrics().widthPixels;
-                              int maxH = getResources().getDisplayMetrics().heightPixels;
-
-                              params.width = Math.max(dp(190), Math.min(
-                                  maxW - dp(20),
-                                  startW + (int)(event.getRawX() - touchX)
-                              ));
-
-                              params.height = Math.max(dp(200), Math.min(
-                                  maxH - dp(50),
-                                  startH + (int)(event.getRawY() - touchY)
-                              ));
-
-                              windowManager.updateViewLayout(panel, params);
-                              return true;
-                          }
-
-                          return true;
-                      }
-                  });
-              }
-
-              @Override
-              public void onCreate() {
-                  super.onCreate();
-
-                  if (!Settings.canDrawOverlays(this)) {
-                      stopSelf();
-                      return;
-                  }
-
-                  windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
-                  buildPanel();
-
-                  params = new WindowManager.LayoutParams(
-                      dp(290),
-                      dp(440),
-                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  );
-
-                  params.gravity = Gravity.TOP | Gravity.START;
-                  params.x = dp(20);
-                  params.y = dp(100);
-
-                  try {
-                      windowManager.addView(panel, params);
-                  } catch (Exception e) {
-                      stopSelf();
-                  }
-              }
-
-              @Override
-              public void onDestroy() {
-                  if (windowManager != null && panel != null) {
-                      try {
-                          windowManager.removeView(panel);
-                      } catch (Exception ignored) {
-                      }
-                  }
-                  super.onDestroy();
-              }
-
-              @Override
-              public IBinder onBind(Intent intent) {
-                  return null;
-              }
-          }
-          EOF
-
-      - name: Build APK
-        run: gradle --no-daemon --stacktrace assembleDebug
-
-      - name: Upload APK
+          test -f settings.gradle || test -f settings.gradle.kts
+          test -f gradlew
+          chmod +x gradlew
+
+      - name: Build Android APK
+        working-directory: APP-CLONER-PRO
+        run: |
+          ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Find and upload APK
+        shell: bash
+        run: |
+          set -e
+          mkdir -p output
+          find APP-CLONER-PRO -type f -path '*/build/outputs/apk/*/*.apk' \
+            -exec cp {} output/ \;
+          test -n "$(find output -name '*.apk' -print -quit)"
+
+      - name: Upload APP CLONER PRO
         uses: actions/upload-artifact@v4
         with:
           name: APP-CLONER-PRO-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: output/*.apk
           if-no-files-found: error
