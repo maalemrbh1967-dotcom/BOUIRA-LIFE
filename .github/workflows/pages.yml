@@ -1,50 +1,56 @@
 
-name: Build and Deploy BOUÏRA LIFE
+name: DEV MASTER - Automatic Android Builder
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: github-pages
-  cancel-in-progress: true
 
 jobs:
   build:
+    name: Build DEV MASTER APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Download project
         uses: actions/checkout@v4
 
-      - name: Prepare game
-        run: |
-          test -f index.html
-          test -f game.js
-          test -f style.css
-          mkdir -p dist
-          cp -r index.html game.js style.css dist/
-          if [ -d assets ]; then
-            cp -r assets dist/
-          fi
-
-      - name: Upload game
-        uses: actions/upload-pages-artifact@v3
+      - name: Install Java
+        uses: actions/setup-java@v4
         with:
-          path: dist
+          distribution: temurin
+          java-version: '17'
 
-  deploy:
-    environment:
-      name: github-pages
-    runs-on: ubuntu-latest
-    needs: build
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v3
 
-    steps:
-      - name: Publish BOUÏRA LIFE
-        uses: actions/deploy-pages@v4
+      - name: Install Android platforms
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Check project files
+        run: |
+          test -f settings.gradle
+          test -f build.gradle
+          test -f app/build.gradle
+          test -f app/src/main/AndroidManifest.xml
+
+      - name: Build APK
+        run: |
+          gradle --no-daemon assembleDebug
+
+      - name: Verify APK
+        run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          echo "DEV MASTER APK built successfully"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DEV-MASTER-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
