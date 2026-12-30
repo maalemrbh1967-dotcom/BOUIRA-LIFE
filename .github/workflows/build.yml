@@ -28,9 +28,16 @@ jobs:
           java-version: '17'
 
       - name: Install Android SDK
+        shell: bash
         run: |
           set -e
+
           SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -f "$SDK" ]; then
+            SDK=$(find "$ANDROID_HOME/cmdline-tools" \
+              -name sdkmanager -type f | sort -V | tail -1)
+          fi
 
           yes | "$SDK" --licenses || true
 
@@ -40,27 +47,32 @@ jobs:
             "ndk;29.0.14206865" \
             "cmake;3.31.6"
 
-      - name: Install Gradle 8.9
+      - name: Install Gradle 9.5.0
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          gradle-version: '9.5.0'
 
-      - name: Download Engine
+      - name: Download VirtuAndroid
+        shell: bash
         run: |
           set -e
+
           git clone --recurse-submodules \
             https://github.com/virtuandroid/VirtuAndroid.git engine
 
           cd engine
+
           git submodule update --init --recursive
 
       - name: Configure ARM32
         working-directory: engine
+        shell: bash
         run: |
           cat > arm32.init.gradle <<'EOF'
           allprojects {
               afterEvaluate {
                   def androidExt = extensions.findByName("android")
+
                   if (androidExt != null) {
                       androidExt.defaultConfig.ndk.abiFilters.clear()
                       androidExt.defaultConfig.ndk.abiFilters.add("armeabi-v7a")
@@ -69,36 +81,48 @@ jobs:
           }
           EOF
 
-      - name: Build Engine
+      - name: Build Android Engine
         working-directory: engine
+        shell: bash
         run: |
-          gradle --no-daemon --stacktrace \
+          set -e
+
+          gradle --version
+
+          gradle \
+            --no-daemon \
+            --stacktrace \
             -I arm32.init.gradle \
             :app:assembleDebug
 
-      - name: Find and Verify APK
+      - name: Verify APK
+        shell: bash
         run: |
           set -e
 
           APK=$(find engine -type f \
-            -path "*/build/outputs/apk/debug/*.apk" | head -1)
+            -path "*/build/outputs/apk/debug/*.apk" \
+            | head -1)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK not found"
+            echo "ERROR: APK was not generated"
             exit 1
           fi
 
-          echo "APK found: $APK"
+          echo "Found APK: $APK"
 
-          unzip -l "$APK" > apk-list.txt
+          mkdir -p output
+          cp "$APK" output/APP-CLONER-PRO-ARM32.apk
+
+          unzip -l output/APP-CLONER-PRO-ARM32.apk \
+            > apk-list.txt
 
           if ! grep -q "lib/armeabi-v7a/" apk-list.txt; then
             echo "ERROR: ARM32 native libraries not found"
             exit 1
           fi
 
-          mkdir -p output
-          cp "$APK" output/APP-CLONER-PRO-ARM32.apk
+          echo "ARM32 library check passed"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
