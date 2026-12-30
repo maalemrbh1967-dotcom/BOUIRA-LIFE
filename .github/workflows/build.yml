@@ -1,5 +1,5 @@
 
-name: APP CLONER PRO 32 BIT
+name: APP CLONER PRO - ARM 32 BIT
 
 on:
   workflow_dispatch:
@@ -16,293 +16,97 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout project
         uses: actions/checkout@v4
 
-      - name: Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK
+      - name: Install Android SDK and Native Tools
         run: |
           set -e
-          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -f "$SDK" ]; then
-            SDK="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -f "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)
           fi
-          yes | "$SDK" --licenses || true
-          "$SDK" --install "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Create project
-        shell: bash
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;29.0.14206865" \
+            "cmake;3.31.6"
+
+      - name: Download Virtualization Engine
+        run: |
+          git clone --recurse-submodules \
+            https://github.com/virtuandroid/VirtuAndroid.git engine
+
+          cd engine
+
+          git submodule update --init --recursive
+
+      - name: Configure ARM 32 BIT
+        run: |
+          cd engine
+
+          cat > arm32.init.gradle <<'EOF'
+          allprojects {
+              afterEvaluate {
+                  def androidExt = extensions.findByName("android")
+
+                  if (androidExt != null) {
+                      androidExt.defaultConfig.ndk.abiFilters.clear()
+                      androidExt.defaultConfig.ndk.abiFilters.add("armeabi-v7a")
+                  }
+              }
+          }
+          EOF
+
+      - name: Build Engine
+        run: |
+          cd engine
+          chmod +x gradlew
+
+          ./gradlew \
+            --no-daemon \
+            --stacktrace \
+            -I arm32.init.gradle \
+            :app:assembleDebug
+
+      - name: Verify APK
         run: |
           set -e
-          mkdir -p app/src/main/java/com/appclonerpro
 
-          cat > settings.gradle <<'EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-          rootProject.name = "APP-CLONER-PRO"
-          include(":app")
-          EOF
+          APK=$(find engine/app/build/outputs/apk/debug \
+            -name "*.apk" -type f | head -1)
 
-          cat > build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application' version '8.7.3' apply false
-          }
-          EOF
+          if [ -z "$APK" ]; then
+            echo "APK not found"
+            exit 1
+          fi
 
-          cat > gradle.properties <<'EOF'
-          android.useAndroidX=true
-          org.gradle.jvmargs=-Xmx2048m
-          EOF
+          echo "APK: $APK"
 
-          cat > app/build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application'
-          }
+          unzip -l "$APK" > apk_contents.txt
 
-          android {
-              namespace 'com.appclonerpro'
-              compileSdk 35
+          if ! grep -q "lib/armeabi-v7a/" apk_contents.txt; then
+            echo "ARM 32-bit native libraries were not found."
+            echo "Build is not accepted as a verified ARM32 engine."
+            exit 1
+          fi
 
-              defaultConfig {
-                  applicationId 'com.appclonerpro'
-                  minSdk 26
-                  targetSdk 28
-                  versionCode 1
-                  versionName '1.0'
-                  ndk {
-                      abiFilters 'armeabi-v7a'
-                  }
-              }
-
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-          }
-          EOF
-
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
-              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
-              <application
-                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
-                  android:label="APP CLONER PRO"
-                  android:allowBackup="false">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN"/>
-                          <category android:name="android.intent.category.LAUNCHER"/>
-                      </intent-filter>
-                  </activity>
-                  <service
-                      android:name=".FloatingService"
-                      android:exported="false"/>
-              </application>
-          </manifest>
-          EOF
-
-          cat > app/src/main/java/com/appclonerpro/MainActivity.java <<'EOF'
-          package com.appclonerpro;
-
-          import android.app.Activity;
-          import android.os.Bundle;
-          import android.content.Intent;
-          import android.provider.Settings;
-          import android.net.Uri;
-          import android.graphics.Color;
-          import android.view.Gravity;
-          import android.widget.Button;
-          import android.widget.LinearLayout;
-          import android.widget.TextView;
-
-          public class MainActivity extends Activity {
-              @Override
-              protected void onCreate(Bundle b) {
-                  super.onCreate(b);
-
-                  LinearLayout root = new LinearLayout(this);
-                  root.setOrientation(1);
-                  root.setGravity(Gravity.CENTER);
-                  root.setPadding(24, 24, 24, 24);
-                  root.setBackgroundColor(Color.rgb(17, 20, 35));
-
-                  TextView title = new TextView(this);
-                  title.setText("APP CLONER PRO");
-                  title.setTextColor(Color.WHITE);
-                  title.setTextSize(27);
-                  title.setGravity(Gravity.CENTER);
-
-                  TextView info = new TextView(this);
-                  info.setText("ARM 32-BIT EDITION");
-                  info.setTextColor(Color.LTGRAY);
-                  info.setGravity(Gravity.CENTER);
-                  info.setPadding(0, 20, 0, 30);
-
-                  Button launch = new Button(this);
-                  launch.setText("تشغيل النافذة العائمة");
-                  launch.setOnClickListener(v -> {
-                      if (!Settings.canDrawOverlays(this)) {
-                          Intent i = new Intent(
-                              Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                              Uri.parse("package:" + getPackageName())
-                          );
-                          startActivity(i);
-                      } else {
-                          startService(new Intent(this, FloatingService.class));
-                      }
-                  });
-
-                  root.addView(title);
-                  root.addView(info);
-                  root.addView(launch);
-                  setContentView(root);
-              }
-          }
-          EOF
-
-          cat > app/src/main/java/com/appclonerpro/FloatingService.java <<'EOF'
-          package com.appclonerpro;
-
-          import android.app.Service;
-          import android.content.Intent;
-          import android.os.IBinder;
-          import android.graphics.Color;
-          import android.graphics.PixelFormat;
-          import android.graphics.drawable.GradientDrawable;
-          import android.view.Gravity;
-          import android.view.MotionEvent;
-          import android.view.View;
-          import android.view.WindowManager;
-          import android.widget.LinearLayout;
-          import android.widget.TextView;
-
-          public class FloatingService extends Service {
-              private WindowManager wm;
-              private WindowManager.LayoutParams p;
-              private LinearLayout box;
-
-              private int dp(int n) {
-                  return (int)(n * getResources().getDisplayMetrics().density);
-              }
-
-              @Override
-              public void onCreate() {
-                  super.onCreate();
-
-                  wm = (WindowManager)getSystemService(WINDOW_SERVICE);
-
-                  box = new LinearLayout(this);
-                  box.setOrientation(1);
-                  box.setPadding(dp(12), dp(12), dp(12), dp(12));
-
-                  GradientDrawable bg = new GradientDrawable();
-                  bg.setColor(Color.rgb(25, 30, 50));
-                  bg.setCornerRadius(dp(18));
-                  box.setBackground(bg);
-
-                  TextView head = new TextView(this);
-                  head.setText("APP CLONER PRO     ✕");
-                  head.setTextColor(Color.WHITE);
-                  head.setTextSize(16);
-                  head.setPadding(dp(8), dp(12), dp(8), dp(12));
-                  box.addView(head);
-
-                  TextView body = new TextView(this);
-                  body.setText(
-                      "نافذة APP CLONER PRO\\n\\n" +
-                      "هذه واجهة النافذة العائمة.\\n" +
-                      "محرك استنساخ التطبيقات غير مدمج بعد."
-                  );
-                  body.setTextColor(Color.WHITE);
-                  body.setTextSize(15);
-                  body.setPadding(dp(10), dp(15), dp(10), dp(15));
-                  box.addView(body);
-
-                  head.setOnClickListener(v -> stopSelf());
-
-                  head.setOnTouchListener(new View.OnTouchListener() {
-                      int x, y;
-                      float tx, ty;
-
-                      public boolean onTouch(View v, MotionEvent e) {
-                          if (e.getAction() == 0) {
-                              x = p.x;
-                              y = p.y;
-                              tx = e.getRawX();
-                              ty = e.getRawY();
-                              return true;
-                          }
-                          if (e.getAction() == 2) {
-                              p.x = x + (int)(e.getRawX() - tx);
-                              p.y = y + (int)(e.getRawY() - ty);
-                              wm.updateViewLayout(box, p);
-                              return true;
-                          }
-                          return true;
-                      }
-                  });
-
-                  p = new WindowManager.LayoutParams(
-                      dp(280), dp(220),
-                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  );
-
-                  p.gravity = Gravity.TOP | Gravity.START;
-                  p.x = dp(20);
-                  p.y = dp(100);
-
-                  wm.addView(box, p);
-              }
-
-              @Override
-              public void onDestroy() {
-                  if (box != null && box.isAttachedToWindow()) {
-                      wm.removeView(box);
-                  }
-                  super.onDestroy();
-              }
-
-              @Override
-              public IBinder onBind(Intent i) {
-                  return null;
-              }
-          }
-          EOF
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Build APK
-        run: gradle --no-daemon --stacktrace assembleDebug
+          mkdir -p output
+          cp "$APK" output/APP-CLONER-PRO-ARM32.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: APP-CLONER-PRO-32BIT
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: APP-CLONER-PRO-ARM32
+          path: output/APP-CLONER-PRO-ARM32.apk
           if-no-files-found: error
-
