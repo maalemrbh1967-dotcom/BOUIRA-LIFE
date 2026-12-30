@@ -13,63 +13,101 @@ permissions:
 
 jobs:
   build:
+    name: Build APP CLONER PRO
     runs-on: ubuntu-latest
     timeout-minutes: 90
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK
+      - name: Install Android SDK packages
         shell: bash
         run: |
           set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
-          test -n "$SDKMANAGER"
+
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)"
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: Android SDK manager not found"
+            exit 1
+          fi
+
           yes | "$SDKMANAGER" --licenses || true
+
           "$SDKMANAGER" --install \
             "platform-tools" \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Download virtualization engine
+      - name: Download VirtuAndroid
+        shell: bash
         run: |
+          set -euo pipefail
+
           git clone --recurse-submodules \
-            https://github.com/virtuandroid/VirtuAndroid.git APP-CLONER-PRO
+            https://github.com/virtuandroid/VirtuAndroid.git \
+            APP-CLONER-PRO
+
           cd APP-CLONER-PRO
           git submodule update --init --recursive
 
-      - name: Check project structure
+      - name: Verify Gradle project
         working-directory: APP-CLONER-PRO
         shell: bash
         run: |
-          set -e
-          test -f settings.gradle || test -f settings.gradle.kts
-          test -f gradlew
+          set -euo pipefail
+
+          if [ ! -f gradlew ]; then
+            echo "ERROR: Gradle wrapper not found"
+            exit 1
+          fi
+
+          if [ ! -f settings.gradle ] && \
+             [ ! -f settings.gradle.kts ]; then
+            echo "ERROR: Gradle settings file not found"
+            exit 1
+          fi
+
           chmod +x gradlew
 
-      - name: Build Android APK
+      - name: Build APK
         working-directory: APP-CLONER-PRO
-        run: |
-          ./gradlew --no-daemon --stacktrace assembleDebug
-
-      - name: Find and upload APK
         shell: bash
         run: |
-          set -e
-          mkdir -p output
-          find APP-CLONER-PRO -type f -path '*/build/outputs/apk/*/*.apk' \
-            -exec cp {} output/ \;
-          test -n "$(find output -name '*.apk' -print -quit)"
+          set -euo pipefail
+          ./gradlew --no-daemon --stacktrace assembleDebug
 
-      - name: Upload APP CLONER PRO
+      - name: Collect APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p output
+
+          find APP-CLONER-PRO -type f \
+            -path '*/build/outputs/apk/*/*.apk' \
+            -exec cp {} output/ \;
+
+          if [ -z "$(find output -name '*.apk' -print -quit)" ]; then
+            echo "ERROR: No APK was generated"
+            exit 1
+          fi
+
+          ls -lh output/
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: APP-CLONER-PRO-APK
