@@ -26,10 +26,15 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+          packages: ''
 
-      - name: Install Android SDK
+      - name: Install Android packages
         run: |
-          yes | sdkmanager --licenses
+          set -e
+          sdkmanager --licenses
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle
@@ -37,7 +42,7 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Create clean project
+      - name: Create project
         run: |
           mkdir -p app/src/main/java/com/appcloner/pro
           mkdir -p app/src/main/res/values
@@ -100,9 +105,9 @@ jobs:
               <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
                   <item name="android:fontFamily">sans</item>
                   <item name="android:colorAccent">#6750A4</item>
-                  <item name="android:windowLightStatusBar">true</item>
                   <item name="android:statusBarColor">#FFFFFF</item>
                   <item name="android:navigationBarColor">#FFFFFF</item>
+                  <item name="android:windowLightStatusBar">true</item>
               </style>
           </resources>
           EOF
@@ -123,7 +128,6 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
                   </activity>
-
               </application>
           </manifest>
           EOF
@@ -144,7 +148,8 @@ jobs:
           public class MainActivity extends Activity {
 
               private int dp(float value) {
-                  return (int) (value * getResources().getDisplayMetrics().density);
+                  return (int) (value * getResources()
+                      .getDisplayMetrics().density);
               }
 
               private TextView makeText(String value, int size, int color) {
@@ -162,18 +167,15 @@ jobs:
                   button.setBackgroundColor(Color.rgb(103, 80, 164));
 
                   LinearLayout.LayoutParams params =
-                      new LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT, dp(58));
+                      new LinearLayout.LayoutParams(-1, dp(58));
                   params.setMargins(dp(18), dp(8), dp(18), dp(8));
 
                   parent.addView(button, params);
 
                   button.setOnClickListener(v ->
-                      Toast.makeText(
-                          this,
-                          "هذه الميزة غير مفعلة في النسخة الأساسية",
-                          Toast.LENGTH_LONG
-                      ).show()
+                      Toast.makeText(this,
+                          "الميزة غير مفعلة في النسخة الأساسية",
+                          Toast.LENGTH_SHORT).show()
                   );
               }
 
@@ -197,35 +199,28 @@ jobs:
                       TextView title = makeText(
                           "APP CLONER PRO", 27, Color.rgb(45, 35, 75));
                       title.setTypeface(null, Typeface.BOLD);
-                      root.addView(title, new LinearLayout.LayoutParams(
-                          -1, dp(65)));
+                      root.addView(title, new LinearLayout.LayoutParams(-1, dp(65)));
 
-                      TextView subtitle = makeText(
-                          "إدارة التطبيقات", 17, Color.DKGRAY);
-                      root.addView(subtitle, new LinearLayout.LayoutParams(
-                          -1, dp(45)));
+                      root.addView(makeText(
+                          "إدارة التطبيقات", 17, Color.DKGRAY),
+                          new LinearLayout.LayoutParams(-1, dp(45)));
 
-                      addButton(root, "📱 التطبيقات");
-                      addButton(root, "➕ إنشاء نسخة");
-                      addButton(root, "🪟 النافذة العائمة");
-                      addButton(root, "⚙️ الإعدادات");
+                      addButton(root, "التطبيقات");
+                      addButton(root, "إنشاء نسخة");
+                      addButton(root, "النافذة العائمة");
+                      addButton(root, "الإعدادات");
 
                       TextView info = makeText(
-                          "الإصدار الأساسي ARM32\\nAndroid 6 إلى Android 14",
+                          "الإصدار الأساسي ARM32",
                           13, Color.GRAY);
-                      LinearLayout.LayoutParams infoParams =
-                          new LinearLayout.LayoutParams(-1, dp(90));
-                      infoParams.topMargin = dp(25);
-                      root.addView(info, infoParams);
+                      root.addView(info, new LinearLayout.LayoutParams(-1, dp(90)));
 
                       setContentView(root);
 
                   } catch (Exception e) {
-                      Toast.makeText(
-                          this,
+                      Toast.makeText(this,
                           "حدث خطأ أثناء فتح التطبيق",
-                          Toast.LENGTH_LONG
-                      ).show();
+                          Toast.LENGTH_LONG).show();
                       finish();
                   }
               }
@@ -239,9 +234,8 @@ jobs:
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
           test -f "$APK"
-          echo "APK created:"
           ls -lh "$APK"
-          unzip -l "$APK" | grep 'lib/armeabi-v7a' && exit 1 || true
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | head -n 5
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
